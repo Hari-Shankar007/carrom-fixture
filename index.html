@@ -446,13 +446,31 @@ function pickPlayInParticipants(allPlayers, extra) {
   const pool=[...unseeded, ...seeded];
   return pool.slice(0, extra*2);
 }
+function pairWithTeamAvoidance(pool) {
+  const remaining=[...pool];
+  const pairs=[];
+  let warning=null;
+  while (remaining.length>=2) {
+    const a=remaining.shift();
+    let partnerIdx=-1;
+    for (let i=0;i<remaining.length;i++) {
+      if (remaining[i].team!==a.team) { partnerIdx=i; break; }
+    }
+    if (partnerIdx===-1) {
+      partnerIdx=0;
+      warning='Same-team clash could not be avoided in Round 1.';
+    }
+    const b=remaining.splice(partnerIdx,1)[0];
+    pairs.push([a,b]);
+  }
+  return {pairs, warning};
+}
 function buildPlayInBracket(allPlayers, n, target) {
   const extra=n-target;
   const playInPool=pickPlayInParticipants(allPlayers, extra);
   const playInIds=new Set(playInPool.map(p=>p.id));
   const byePlayers=allPlayers.filter(p=>!playInIds.has(p.id));
-  const r1Pairs=[];
-  for (let i=0;i<playInPool.length;i+=2) r1Pairs.push([playInPool[i], playInPool[i+1]]);
+  const {pairs:r1Pairs, warning:teamWarning}=pairWithTeamAvoidance(playInPool);
   const r1Matches=r1Pairs.map(([p1,p2])=>({id:++matchCounter,p1,p2,score1:'',score2:'',winner:null,isBye:false,isPlayIn:true}));
   const r2Seeds=buildSeedPositions(target);
   const byeSeeded=[...byePlayers.filter(p=>p.seed!==null && p.seed!==undefined)].sort((a,b)=>a.seed-b.seed);
@@ -477,14 +495,15 @@ function buildPlayInBracket(allPlayers, n, target) {
     for (let i=0;i<prev.length;i+=2) next.push({id:++matchCounter,p1:null,p2:null,score1:'',score2:'',winner:null,isBye:false});
     rounds.push(next); prev=next;
   }
-  const {slots:finalSlots, warning}=avoidSameTeamRound1(r2Slots, target);
-  if (warning) {
+  const {slots:finalSlots, warning:r2Warning}=avoidSameTeamRound1(r2Slots, target);
+  if (r2Warning) {
     for (let i=0;i<target;i+=2) {
       r2Matches[i/2].p1=finalSlots[i];
       r2Matches[i/2].p2=finalSlots[i+1];
     }
   }
-  return {rounds, warning};
+  const warnings=[teamWarning, r2Warning].filter(Boolean);
+  return {rounds, warning: warnings.join(' ')||''};
 }
 function buildStandardBracket(allPlayers, target) {
   const seeded=[...allPlayers.filter(p=>p.seed!==null && p.seed!==undefined)].sort((a,b)=>a.seed-b.seed);
