@@ -545,17 +545,18 @@ function buildStandardBracket(allPlayers, target) {
   return {rounds, warning};
 }
 function buildSeedPositions(size) {
-  let groups=[[0,size-1]];
-  while(groups.length<size) {
+  let slotsToSeeds=[1];
+  while (slotsToSeeds.length<size) {
+    const newLen=slotsToSeeds.length*2;
     const next=[];
-    for (const [s,e] of groups) {
-      const m=Math.floor((s+e)/2);
-      next.push([s,m],[m+1,e]);
-    }
-    groups=next;
+    for (const s of slotsToSeeds) { next.push(s); next.push(newLen+1-s); }
+    slotsToSeeds=next;
   }
-  return groups.map(([s])=>s);
+  const positions=new Array(size);
+  for (let slot=0;slot<size;slot++) positions[slotsToSeeds[slot]-1]=slot;
+  return positions;
 }
+function isUnseeded(p) { return p && (p.seed===null || p.seed===undefined); }
 function avoidSameTeamRound1(slots, size) {
   const s=[...slots];
   let warning=null;
@@ -565,14 +566,21 @@ function avoidSameTeamRound1(slots, size) {
   if (!clash.length) return {slots:s, warning:null};
   for (const [a,b] of clash) {
     let swapped=false;
-    for (let i=0;i<size;i++) {
-      if (i===a||i===b) continue;
-      const partner= (i%2===0)?i+1:i-1;
-      const newClashA= s[i]&&s[a]&&s[i].team===s[a].team;
-      const newClashB= s[partner]&&s[b]&&s[partner].team===s[b].team;
-      if (!newClashA&&!newClashB) { [s[b],s[i]]=[s[i],s[b]]; swapped=true; break; }
+    for (let i=0;i<size && !swapped;i++) {
+      if (i===a||i===b||!s[i]||!isUnseeded(s[i])) continue;
+      const partner=(i%2===0)?i+1:i-1;
+      if (isUnseeded(s[b])) {
+        const newClashA=s[i]&&s[a]&&s[i].team===s[a].team;
+        const newClashB=s[partner]&&s[b]&&s[partner].team===s[b].team;
+        if (!newClashA&&!newClashB) { [s[b],s[i]]=[s[i],s[b]]; swapped=true; }
+      }
+      if (!swapped && isUnseeded(s[a])) {
+        const newClashB=s[i]&&s[b]&&s[i].team===s[b].team;
+        const newClashA=s[partner]&&s[a]&&s[partner].team===s[a].team;
+        if (!newClashB&&!newClashA) { [s[a],s[i]]=[s[i],s[a]]; swapped=true; }
+      }
     }
-    if (!swapped) warning='Same-team clash could not be fully avoided in round 1.';
+    if (!swapped) warning='Same-team clash could not be avoided without breaking seed protection.';
   }
   return {slots:s, warning};
 }
