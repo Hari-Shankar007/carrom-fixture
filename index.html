@@ -223,6 +223,7 @@
         <button class="btn btn-primary" onclick="addOrUpdatePlayer()">Add Player</button>
         <button class="btn btn-secondary" onclick="clearForm()">Clear</button>
         <button class="btn btn-secondary" onclick="loadDemoData()">Load Demo Data</button>
+        <button class="btn btn-secondary" onclick="load32Players()">Load 32 Players</button>
       </div>
     </div>
     <div class="card">
@@ -401,6 +402,19 @@ function loadDemoData() {
   renderPlayers();
   updateStatusBar();
   showFormMsg('success','Demo data loaded: 16 seeded players + 1 unseeded entry.');
+}
+function load32Players() {
+  if (players.length && !confirm('This will replace existing players. Continue?')) return;
+  players=[];
+  const teams=['Trivandrum Stars','Kochi Kings','Calicut Eagles','Thrissur Lions','Kozhikode FC','Palakkad United','Ernakulam Reds','Kollam Bay'];
+  const names=['Arjun Menon','Priya Nair','Rahul Sharma','Deepa Raj','Suresh Kumar','Anitha Pillai','Mohammed Ali','Lakshmi Devi','Rajan Krishnan','Meera Sasi','Arun Babu','Suja Thomas','Vinod Nair','Divya Mohan','Shyam Bose','Nisha George','Karthik Ravi','Reshma Iyer','Vijay Prakash','Saritha Wilson','Manu Joseph','Geetha Das','Bibin Thomas','Remya Raj','Sajin Mathew','Anju Suresh','Faisal Khan','Veena Pradeep','Naveen Thomas','Sindhu Joy','Aswin Mohan','Dhanya Pillai'];
+  for (let i=0;i<32;i++) {
+    players.push({id:nextPid++,name:names[i],seed:i+1,team:teams[i%teams.length],pid:'P'+String(i+1).padStart(3,'0'),notes:''});
+  }
+  sortPlayers('seed');
+  renderPlayers();
+  updateStatusBar();
+  showFormMsg('success','32 seeded players loaded across 8 teams.');
 }
 function generatePlayersList() { renderPlayersList('seed'); }
 function renderPlayersList(by='seed') {
