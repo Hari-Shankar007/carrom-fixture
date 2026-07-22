@@ -417,23 +417,18 @@ function generateFixture() {
   if (players.length<2) { alert('Need at least 2 players.'); return; }
   matchCounter=0;
   const n=players.length;
-  const size=nextPow2(n);
-  let slots;
-  if (size===16 && n===16) slots=applySeeding16(players); else slots=applyGeneralSeeding(players, size);
-  const {slots:finalSlots, warning}=avoidSameTeamRound1(slots, size);
-  const round1=[];
-  for (let i=0;i<size;i+=2) {
-    const p1=finalSlots[i], p2=finalSlots[i+1], isBye=(!p1||!p2);
-    round1.push({ id: ++matchCounter, p1: p1||null, p2: p2||null, score1:'', score2:'', winner: isBye ? (p1||p2) : null, isBye });
+  const target=decideTargetBracket(n);
+  const extra=n-target;
+  const needsPlayIn=extra>0;
+  let rounds, warning='';
+  if (needsPlayIn) {
+    const built=buildPlayInBracket(players, n, target);
+    rounds=built.rounds; warning=built.warning;
+  } else {
+    const built=buildStandardBracket(players, target);
+    rounds=built.rounds; warning=built.warning;
   }
-  const rounds=[round1];
-  let prev=round1;
-  while (prev.length>1) {
-    const next=[];
-    for (let i=0;i<prev.length;i+=2) next.push({id:++matchCounter, p1:null,p2:null,score1:'',score2:'',winner:null,isBye:false});
-    rounds.push(next); prev=next;
-  }
-  bracket={rounds, size};
+  bracket={rounds, size:target, hasPlayIn:needsPlayIn};
   advanceAllByes();
   propagateWinners();
   renderBracket();
@@ -441,28 +436,80 @@ function generateFixture() {
   document.getElementById('bracketMsg').innerHTML = warning ? `<div class="alert alert-warn">⚠ ${warning}</div>` : '';
   switchTab('bracket');
 }
-function applySeeding16(pl) {
-  const seeded = pl.filter(p=>p.seed!==null && p.seed!==undefined);
-  const unseeded = pl.filter(p=>p.seed===null || p.seed===undefined);
-  const bySeeds={};
-  seeded.forEach(p=>bySeeds[p.seed]=p);
-  const slots=new Array(16).fill(null);
-  SEED_MAP_16.forEach((seed,i)=>{ if (bySeeds[seed]) slots[i]=bySeeds[seed]; });
-  let u=0;
-  for (let i=0;i<16 && u<unseeded.length;i++) if (slots[i]===null) { slots[i]=unseeded[u]; u++; }
-  return slots;
+function decideTargetBracket(n) {
+  if (n <= 16) return nextPow2(n);
+  return 1 << Math.floor(Math.log2(n));
 }
-function applyGeneralSeeding(pl, size) {
-  const seeded = [...pl.filter(p=>p.seed!==null && p.seed!==undefined)].sort((a,b)=>a.seed-b.seed);
-  const unseeded = pl.filter(p=>p.seed===null || p.seed===undefined);
-  const slots=new Array(size).fill(null);
-  const positions=buildSeedPositions(size);
-  seeded.forEach((p,i)=>{ if (positions[i]!==undefined) slots[positions[i]]=p; });
-  const overflow = seeded.slice(positions.length);
-  const fillPool = [...overflow, ...unseeded];
+function pickPlayInParticipants(allPlayers, extra) {
+  const unseeded=allPlayers.filter(p=>p.seed===null||p.seed===undefined);
+  const seeded=[...allPlayers.filter(p=>p.seed!==null && p.seed!==undefined)].sort((a,b)=>b.seed-a.seed);
+  const pool=[...unseeded, ...seeded];
+  return pool.slice(0, extra*2);
+}
+function buildPlayInBracket(allPlayers, n, target) {
+  const extra=n-target;
+  const playInPool=pickPlayInParticipants(allPlayers, extra);
+  const playInIds=new Set(playInPool.map(p=>p.id));
+  const byePlayers=allPlayers.filter(p=>!playInIds.has(p.id));
+  const r1Pairs=[];
+  for (let i=0;i<playInPool.length;i+=2) r1Pairs.push([playInPool[i], playInPool[i+1]]);
+  const r1Matches=r1Pairs.map(([p1,p2])=>({id:++matchCounter,p1,p2,score1:'',score2:'',winner:null,isBye:false,isPlayIn:true}));
+  const r2Seeds=buildSeedPositions(target);
+  const byeSeeded=[...byePlayers.filter(p=>p.seed!==null && p.seed!==undefined)].sort((a,b)=>a.seed-b.seed);
+  const byeUnseeded=byePlayers.filter(p=>p.seed===null||p.seed===undefined);
+  const r2Slots=new Array(target).fill(null);
+  byeSeeded.forEach((p,i)=>{ if (r2Seeds[i]!==undefined) r2Slots[r2Seeds[i]]=p; });
   let u=0;
-  for (let i=0;i<size && u<fillPool.length;i++) if (slots[i]===null) { slots[i]=fillPool[u]; u++; }
-  return slots;
+  for (let i=0;i<target && u<byeUnseeded.length;i++) if (r2Slots[i]===null) { r2Slots[i]=byeUnseeded[u]; u++; }
+  for (let i=0;i<target && i<r1Matches.length;i++) if (r2Slots[i]===null) { r2Slots[i]={__playInWinnerOf:r1Matches[i].id}; }
+  const remainingR1=r1Matches.slice(target).map(m=>({__playInWinnerOf:m.id}));
+  let ri=0;
+  for (let i=0;i<target && ri<remainingR1.length;i++) if (r2Slots[i]===null) { r2Slots[i]=remainingR1[ri]; ri++; }
+  const r2Matches=[];
+  for (let i=0;i<target;i+=2) {
+    const a=r2Slots[i], b=r2Slots[i+1];
+    r2Matches.push({id:++matchCounter,p1:a,p2:b,score1:'',score2:'',winner:null,isBye:false});
+  }
+  const rounds=[r1Matches, r2Matches];
+  let prev=r2Matches;
+  while (prev.length>1) {
+    const next=[];
+    for (let i=0;i<prev.length;i+=2) next.push({id:++matchCounter,p1:null,p2:null,score1:'',score2:'',winner:null,isBye:false});
+    rounds.push(next); prev=next;
+  }
+  const {slots:finalSlots, warning}=avoidSameTeamRound1(r2Slots, target);
+  if (warning) {
+    for (let i=0;i<target;i+=2) {
+      r2Matches[i/2].p1=finalSlots[i];
+      r2Matches[i/2].p2=finalSlots[i+1];
+    }
+  }
+  return {rounds, warning};
+}
+function buildStandardBracket(allPlayers, target) {
+  const seeded=[...allPlayers.filter(p=>p.seed!==null && p.seed!==undefined)].sort((a,b)=>a.seed-b.seed);
+  const unseeded=allPlayers.filter(p=>p.seed===null||p.seed===undefined);
+  const positions=buildSeedPositions(target);
+  const slots=new Array(target).fill(null);
+  seeded.forEach((p,i)=>{ if (positions[i]!==undefined) slots[positions[i]]=p; });
+  const overflow=seeded.slice(positions.length);
+  const fillPool=[...overflow, ...unseeded];
+  let u=0;
+  for (let i=0;i<target && u<fillPool.length;i++) if (slots[i]===null) { slots[i]=fillPool[u]; u++; }
+  const {slots:finalSlots, warning}=avoidSameTeamRound1(slots, target);
+  const r1Matches=[];
+  for (let i=0;i<target;i+=2) {
+    const p1=finalSlots[i], p2=finalSlots[i+1], isBye=(!p1||!p2);
+    r1Matches.push({id:++matchCounter,p1:p1||null,p2:p2||null,score1:'',score2:'',winner:isBye?(p1||p2):null,isBye});
+  }
+  const rounds=[r1Matches];
+  let prev=r1Matches;
+  while (prev.length>1) {
+    const next=[];
+    for (let i=0;i<prev.length;i+=2) next.push({id:++matchCounter,p1:null,p2:null,score1:'',score2:'',winner:null,isBye:false});
+    rounds.push(next); prev=next;
+  }
+  return {rounds, warning};
 }
 function buildSeedPositions(size) {
   let groups=[[0,size-1]];
@@ -500,7 +547,13 @@ function advanceAllByes() { bracket.rounds[0].forEach((m,i)=>{ if (m.isBye) prop
 function propagateWinner(roundIdx, matchIdx) {
   if (roundIdx+1>=bracket.rounds.length) return;
   const m=bracket.rounds[roundIdx][matchIdx];
-  if (!m.winner) return;
+  if (!m.winner) {
+    const nextMatchIdx=Math.floor(matchIdx/2);
+    const slot=(matchIdx%2===0)?'p1':'p2';
+    const cur=bracket.rounds[roundIdx+1][nextMatchIdx][slot];
+    if (cur && cur.__playInWinnerOf===m.id) bracket.rounds[roundIdx+1][nextMatchIdx][slot]=null;
+    return;
+  }
   const nextMatchIdx=Math.floor(matchIdx/2);
   const slot=(matchIdx%2===0)?'p1':'p2';
   bracket.rounds[roundIdx+1][nextMatchIdx][slot]=m.winner;
@@ -513,18 +566,24 @@ function updateScores(roundIdx, matchIdx, which, val) {
   renderBracket();
   updateStatusBar();
 }
+function isRealPlayer(p) { return p && !p.__playInWinnerOf; }
 function advanceWinner(roundIdx, matchIdx) {
   const m=bracket.rounds[roundIdx][matchIdx];
   if (m.isBye) return;
   const s1=parseInt(m.score1), s2=parseInt(m.score2), prev=m.winner;
   if (!isNaN(s1)&&!isNaN(s2)&&m.score1!==''&&m.score2!=='') {
-    if (s1>s2) m.winner=m.p1; else if (s2>s1) m.winner=m.p2; else m.winner=null;
+    if (s1>s2 && isRealPlayer(m.p1)) m.winner=m.p1;
+    else if (s2>s1 && isRealPlayer(m.p2)) m.winner=m.p2;
+    else m.winner=null;
   } else m.winner=null;
   if (prev!==m.winner) propagateWinner(roundIdx, matchIdx);
 }
 function manualSetWinner(roundIdx, matchIdx, pid) {
   const m=bracket.rounds[roundIdx][matchIdx];
-  if (pid==='') m.winner=null; else if (pid==='p1') m.winner=m.p1; else m.winner=m.p2;
+  if (pid==='') m.winner=null;
+  else if (pid==='p1' && isRealPlayer(m.p1)) m.winner=m.p1;
+  else if (pid==='p2' && isRealPlayer(m.p2)) m.winner=m.p2;
+  else m.winner=null;
   propagateWinner(roundIdx, matchIdx);
   renderBracket();
   updateStatusBar();
@@ -543,11 +602,15 @@ function resetScores() {
   updateStatusBar();
 }
 function roundLabel(r, total) {
+  if (bracket && bracket.hasPlayIn && r===0) return 'Play-In';
+  const adj = bracket && bracket.hasPlayIn ? 1 : 0;
+  const rr = r - adj;
   if (total===1) return 'Final';
-  if (r===total-1) return 'Final';
-  if (r===total-2) return 'Semifinals';
-  if (r===total-3 && total>3) return 'Quarterfinals';
-  return `Round ${r+1}`;
+  if (rr===total-1) return 'Final';
+  if (rr===total-2) return 'Semifinals';
+  if (rr===total-3 && total>3) return 'Quarterfinals';
+  if (rr<0) return 'Round 1';
+  return `Round ${rr+1}`;
 }
 function renderBracket() {
   if (!bracket) return;
@@ -580,8 +643,8 @@ function renderMatch(m, r, i) {
   html+=`<div class="match-num">MATCH ${m.id}</div>`;
   html+=renderPlayer(m.p1, m.winner===m.p1&&!m.isBye, r, i, 1, m);
   html+=renderPlayer(m.p2, m.winner===m.p2&&!m.isBye, r, i, 2, m);
-  if (!m.isBye && (m.p1||m.p2)) {
-    html+=`<div class="manual-override">Override: <select onchange="manualSetWinner(${r},${i},this.value)"><option value="">— Auto —</option>${m.p1?`<option value="p1" ${m.winner===m.p1?'selected':''}>${m.p1.name}</option>`:''}${m.p2?`<option value="p2" ${m.winner===m.p2?'selected':''}>${m.p2.name}</option>`:''}</select></div>`;
+  if (!m.isBye && (isRealPlayer(m.p1)||isRealPlayer(m.p2))) {
+    html+=`<div class="manual-override">Override: <select onchange="manualSetWinner(${r},${i},this.value)"><option value="">— Auto —</option>${isRealPlayer(m.p1)?`<option value="p1" ${m.winner===m.p1?'selected':''}>${m.p1.name}</option>`:''}${isRealPlayer(m.p2)?`<option value="p2" ${m.winner===m.p2?'selected':''}>${m.p2.name}</option>`:''}</select></div>`;
   }
   html+=`</div>`;
   return html;
@@ -589,6 +652,7 @@ function renderMatch(m, r, i) {
 function renderPlayer(p, isWinner, r, i, slot, m) {
   const winClass=isWinner?' winner':'', isScore=!m.isBye;
   if (!p) return `<div class="match-player bye-slot"><div class="player-info"><div class="player-name">BYE</div></div></div>`;
+  if (p && p.__playInWinnerOf) return `<div class="match-player bye-slot"><div class="player-info"><div class="player-name">Winner of Play-In #${p.__playInWinnerOf}</div></div></div>`;
   const scoreVal=m['score'+slot], seedTag=(p.seed!==null && p.seed!==undefined) ? `[${p.seed}] ` : '';
   return `<div class="match-player${winClass}">${isWinner?'<span class="winner-crown">★</span>':''}<div class="player-info"><div class="player-name">${seedTag}${p.name}</div><div class="player-meta">${p.team}</div></div>${isScore?`<input type="number" class="score-box" min="0" max="999" value="${scoreVal}" oninput="updateScores(${r},${i},${slot},this.value)" placeholder="—" style="display:inline-block">`:''}</div>`;
 }
